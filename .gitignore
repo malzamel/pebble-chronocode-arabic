@@ -1,0 +1,6 @@
+# Ignore build-generated files
+.lock-waf_*_build
+build
+sdk
+
+node_modules/

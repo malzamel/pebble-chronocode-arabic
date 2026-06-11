@@ -1,0 +1,67 @@
+{
+  "version": "1.0.0",
+  "author": "Arabic localization of ChronoCode by Rex McConnell",
+  "private": true,
+  "keywords": [
+    "pebble-app"
+  ],
+  "pebble": {
+    "sdkVersion": "3",
+    "resources": {
+      "media": [
+        {
+          "menuIcon": true,
+          "type": "png",
+          "name": "IMAGE_MENU_ICON",
+          "file": "images/menu_icon.png"
+        },
+        {
+          "type": "font",
+          "name": "FONT_AMIRI_BOLD_22",
+          "file": "fonts/Amiri-Bold.ttf",
+          "characterRegex": "[\\u0020\\ufe80\\ufe83\\ufe87\\ufe8d\\ufe8e\\ufe91\\ufe92\\ufe93\\ufe94\\ufe96\\ufe97\\ufe98\\ufe99\\ufe9a\\ufe9b\\ufea3\\ufea4\\ufea7\\ufeaa\\ufead\\ufeae\\ufeb2\\ufeb3\\ufeb4\\ufeb8\\ufeba\\ufebb\\ufeca\\ufecb\\ufedb\\ufedc\\ufede\\ufedf\\ufee0\\ufee1\\ufee2\\ufee3\\ufee4\\ufee5\\ufee6\\ufee7\\ufee8\\ufee9\\ufeea\\ufeed\\ufef4\\ufefb\\ufefc]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_AMIRI_REGULAR_22",
+          "file": "fonts/Amiri-Regular.ttf",
+          "characterRegex": "[\\u0020\\ufe80\\ufe83\\ufe87\\ufe8d\\ufe8e\\ufe91\\ufe92\\ufe93\\ufe94\\ufe96\\ufe97\\ufe98\\ufe99\\ufe9a\\ufe9b\\ufea3\\ufea4\\ufea7\\ufeaa\\ufead\\ufeae\\ufeb2\\ufeb3\\ufeb4\\ufeb8\\ufeba\\ufebb\\ufeca\\ufecb\\ufedb\\ufedc\\ufede\\ufedf\\ufee0\\ufee1\\ufee2\\ufee3\\ufee4\\ufee5\\ufee6\\ufee7\\ufee8\\ufee9\\ufeea\\ufeed\\ufef4\\ufefb\\ufefc]"
+        },
+        {
+          "type": "raw",
+          "name": "CHRONOCODE_AR_SA",
+          "file": "l10n/chronocode.ar_SA.cclp"
+        }
+      ]
+    },
+    "projectType": "native",
+    "uuid": "6326a39b-d2f8-4245-b347-1bbd4c644891",
+    "messageKeys": {
+      "twoMinDots": 3,
+      "allCaps": 0,
+      "language": 2,
+      "inverted": 1
+    },
+    "enableMultiJS": true,
+    "displayName": "ChronoCode Arabic",
+    "watchapp": {
+      "onlyShownOnCommunication": false,
+      "hiddenApp": false,
+      "watchface": true
+    },
+    "targetPlatforms": [
+      "aplite",
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery"
+    ],
+    "capabilities": [
+      "configurable"
+    ]
+  },
+  "name": "chronocode-arabic",
+  "dependencies": {
+    "@rebble/clay": "^1.0.6"
+  }
+}

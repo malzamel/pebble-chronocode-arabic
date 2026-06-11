@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""
+gen_arabic.py - ChronoCode Arabic language-pack generator.
+
+Arabic script is cursive and right-to-left, but the Pebble text renderer is a
+plain left-to-right renderer with no shaping engine. To work around this we
+pre-shape every word into Arabic Presentation Forms-B and store the glyph
+sequence reversed in memory, so the left-to-right renderer paints it correctly.
+
+This script is the single source of truth for the Arabic layout. It emits:
+  1. resources/l10n/chronocode.ar_SA.cclp  (binary resource read by the watch)
+  2. cclp/chronocode.ar_SA.c               (human-readable language pack source)
+and prints the exact set of glyphs needed, used to build the font
+`characterRegex` in package.json (keeps the embedded font tiny).
+
+Run from the repository root:
+    python tools/gen_arabic.py
+"""
+import os
+import struct
+
+import arabic_reshaper
+
+# Record layout of the packed binary (must match prv_load_language_from_resource_file)
+TEXT_LEN = 32          # bytes reserved for each text field
+WORD_COUNT = 34        # indices 0..33 (index 0 is the unused/null word)
+
+# Layer indices. Hours occupy 1..12 (the C code toggles word `hour` directly).
+LAYERS = {
+    # Hours 1-12
+    "WAHIDA": 1, "THINTAYN": 2, "THALATH": 3, "ARBA": 4, "KHAMS_H": 5,
+    "SITT": 6, "SABA": 7, "THAMAN": 8, "TISA": 9, "ASHR_H": 10,
+    "AHADASHAR": 11, "ITHNAASHAR": 12,
+    # Fixed / relative words
+    "ALHAMDULILLAH": 13, "ASSAA": 14, "SABAHAN": 15, "MASAAN": 16,
+    "NUSS": 17, "RUBA": 18, "THULUTH": 19, "KHAMS_M": 20, "ASHR_M": 21,
+    "WA_5": 22, "WA_6": 23, "WA_7": 24, "WA_8": 25,
+    "ILLA_5": 26, "ILLA_6": 27, "ILLA_7": 28,
+}
+
+# (index, row, x_offset, width, plain_arabic_text)
+# Widths are estimates per the spec and may be tuned to the generated font.
+WORDS = {
+    1:  (1, 72, 60, "واحدة"),
+    2:  (2, 84, 60, "ثنتين"),
+    3:  (3, 72, 48, "ثلاث"),
+    4:  (0, 96, 48, "أربع"),
+    5:  (5, 84, 36, "خمس"),
+    6:  (3, 120, 24, "ست"),
+    7:  (7, 84, 36, "سبع"),
+    8:  (6, 84, 48, "ثمان"),
+    9:  (4, 108, 36, "تسع"),
+    10: (8, 0, 36, "عشر"),
+    11: (3, 0, 72, "أحدعشر"),
+    12: (2, 0, 84, "اثناعشر"),
+    13: (0, 0, 96, "الحمدلله"),
+    14: (1, 0, 72, "الساعة"),
+    15: (4, 0, 60, "صباحا"),
+    16: (4, 60, 48, "مساء"),
+    17: (8, 48, 24, "نص"),
+    18: (6, 48, 36, "ربع"),
+    19: (7, 48, 36, "ثلث"),
+    20: (5, 48, 36, "خمس"),
+    21: (8, 72, 36, "عشر"),
+    22: (5, 36, 12, "و"),
+    23: (6, 36, 12, "و"),
+    24: (7, 36, 12, "و"),
+    25: (8, 36, 12, "و"),
+    26: (5, 0, 36, "إلا"),
+    27: (6, 0, 36, "إلا"),
+    28: (7, 0, 36, "إلا"),
+    # Decorative filler glyphs - never toggled on, used to fill empty cells.
+    29: (1, 132, 12, "ه"),
+    30: (5, 120, 24, "كل"),
+    31: (6, 132, 12, "م"),
+    32: (7, 120, 24, "نه"),
+    33: (8, 108, 36, "لكم"),
+}
+
+# Interval logic: 13 rows x 5 columns.
+# Column 0 is the hour offset (0 = current hour, 1 = next hour).
+# Columns 1-4 are up to four layer indices to enable for that 5-minute slot.
+L = LAYERS
+INTERVALS = [
+    [0, L["ALHAMDULILLAH"], L["ASSAA"], 0, 0],          # always on
+    [0, 0, 0, 0, 0],                                    # XX:00-04
+    [0, L["WA_5"], L["KHAMS_M"], 0, 0],                 # XX:05-09  و خمس
+    [0, L["WA_8"], L["ASHR_M"], 0, 0],                  # XX:10-14  و عشر
+    [0, L["WA_6"], L["RUBA"], 0, 0],                    # XX:15-19  و ربع
+    [0, L["WA_7"], L["THULUTH"], 0, 0],                 # XX:20-24  و ثلث
+    [0, L["WA_8"], L["NUSS"], L["ILLA_5"], L["KHAMS_M"]],  # XX:25-29 و نص إلا خمس
+    [0, L["WA_8"], L["NUSS"], 0, 0],                    # XX:30-34  و نص
+    [0, L["WA_8"], L["NUSS"], L["WA_5"], L["KHAMS_M"]], # XX:35-39  و نص و خمس
+    [1, L["ILLA_7"], L["THULUTH"], 0, 0],              # XX:40-44  إلا ثلث
+    [1, L["ILLA_6"], L["RUBA"], 0, 0],                 # XX:45-49  إلا ربع
+    [1, L["ILLA_7"], L["ASHR_M"], 0, 0],              # XX:50-54  إلا عشر
+    [1, L["ILLA_5"], L["KHAMS_M"], 0, 0],            # XX:55-59  إلا خمس
+]
+
+
+def shape(text):
+    """Pre-shape to Presentation Forms-B, then reverse for LTR rendering."""
+    return arabic_reshaper.reshape(text)[::-1]
+
+
+def text_field(text):
+    encoded = shape(text).encode("utf-8")
+    if len(encoded) >= TEXT_LEN:
+        raise ValueError("word too long for %d-byte field: %r" % (TEXT_LEN, text))
+    return encoded + b"\x00" * (TEXT_LEN - len(encoded))
+
+
+def build_binary():
+    out = bytearray()
+    for i in range(1, WORD_COUNT):
+        row, x, w, text = WORDS[i]
+        field = text_field(text)
+        out += struct.pack("BBB", row, x, w)
+        out += field          # text_on
+        out += field          # text_off (dimming handled by the font)
+    for row in INTERVALS:
+        out += struct.pack("BBBBB", *row)
+    return bytes(out)
+
+
+def build_c_source():
+    rev = {v: k for k, v in LAYERS.items()}
+    lines = []
+    lines.append("/**")
+    lines.append(" * ChronoCode Arabic (ar_SA) language pack.")
+    lines.append(" *")
+    lines.append(" * AUTO-GENERATED by tools/gen_arabic.py - do not edit by hand.")
+    lines.append(" * Strings are pre-shaped (Arabic Presentation Forms-B) and reversed")
+    lines.append(" * in memory so the left-to-right Pebble renderer draws them correctly.")
+    lines.append(" */")
+    lines.append("enum {")
+    for i in range(1, 13):
+        lines.append("  LAYER_AR_%-14s = %d," % (rev[i], i))
+    lines.append("")
+    for i in range(13, 29):
+        lines.append("  LAYER_AR_%-14s = %d," % (rev[i], i))
+    lines.append("")
+    lines.append("  LAYER_AR_FILLER = 29")
+    lines.append("};")
+    lines.append("")
+    lines.append("static const word_t words[%d] = {" % WORD_COUNT)
+    for i in range(1, WORD_COUNT):
+        row, x, w, text = WORDS[i]
+        s = shape(text)
+        name = ("LAYER_AR_%s" % rev[i]) if i in rev else ("/* filler */ %d" % i)
+        lines.append('  [%-2d] /* %-12s %s */ = { %d, %3d, %2d, "%s", "%s" },'
+                     % (i, (rev[i] if i in rev else "FILLER"), text, row, x, w, s, s))
+    lines.append("};")
+    lines.append("")
+    lines.append("static const uint8_t intervals[13][5] = {")
+    labels = ["always on", "XX:00-04", "XX:05-09", "XX:10-14", "XX:15-19",
+              "XX:20-24", "XX:25-29", "XX:30-34", "XX:35-39", "XX:40-44",
+              "XX:45-49", "XX:50-54", "XX:55-59"]
+    for row, label in zip(INTERVALS, labels):
+        cells = []
+        for n, v in enumerate(row):
+            if n == 0:
+                cells.append(str(v))
+            elif v == 0:
+                cells.append("0")
+            else:
+                cells.append("LAYER_AR_%s" % rev[v])
+        lines.append("  // %s" % label)
+        lines.append("  { %s }," % ", ".join(cells))
+    lines.append("};")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def needed_codepoints():
+    cps = set()
+    for i in range(1, WORD_COUNT):
+        for ch in shape(WORDS[i][3]):
+            cps.add(ord(ch))
+    return sorted(cps)
+
+
+def main():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    binary = build_binary()
+    cclp_path = os.path.join(root, "resources", "l10n", "chronocode.ar_SA.cclp")
+    os.makedirs(os.path.dirname(cclp_path), exist_ok=True)
+    with open(cclp_path, "wb") as fp:
+        fp.write(binary)
+
+    c_path = os.path.join(root, "cclp", "chronocode.ar_SA.c")
+    with open(c_path, "w", encoding="utf-8") as fp:
+        fp.write(build_c_source())
+
+    cps = needed_codepoints()
+    regex = "[\\u0020" + "".join("\\u%04x" % c for c in cps) + "]"
+    print("Wrote %s (%d bytes)" % (cclp_path, len(binary)))
+    print("Wrote %s" % c_path)
+    print("Glyphs used: %d" % len(cps))
+    print("characterRegex: %s" % regex)
+
+
+if __name__ == "__main__":
+    main()
